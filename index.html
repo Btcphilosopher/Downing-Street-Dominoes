@@ -1,0 +1,644 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Downing Street Dominoes</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Courier New', monospace;
+            background: linear-gradient(180deg, #1a1a1a 0%, #0d0d0d 100%);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            color: #d4af37;
+            overflow: hidden;
+        }
+
+        #gameContainer {
+            position: relative;
+            max-width: 800px;
+            width: 100%;
+        }
+
+        canvas {
+            display: block;
+            background: linear-gradient(180deg, #2a2a2a 0%, #1a1a1a 100%);
+            border: 3px solid #d4af37;
+            box-shadow: 0 0 30px rgba(212, 175, 55, 0.3);
+            cursor: crosshair;
+        }
+
+        #ui {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            right: 10px;
+            display: flex;
+            justify-content: space-between;
+            pointer-events: none;
+            font-size: 18px;
+            text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.8);
+        }
+
+        #gameOver {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.95);
+            padding: 40px;
+            border: 3px solid #d4af37;
+            text-align: center;
+            display: none;
+            box-shadow: 0 0 50px rgba(212, 175, 55, 0.5);
+        }
+
+        #gameOver h1 {
+            font-size: 42px;
+            margin-bottom: 20px;
+            color: #d4af37;
+        }
+
+        #gameOver p {
+            font-size: 20px;
+            margin: 10px 0;
+            color: #888;
+        }
+
+        #gameOver button {
+            margin-top: 20px;
+            padding: 15px 40px;
+            font-size: 20px;
+            background: #d4af37;
+            color: #000;
+            border: none;
+            cursor: pointer;
+            font-family: 'Courier New', monospace;
+            font-weight: bold;
+            transition: all 0.3s;
+        }
+
+        #gameOver button:hover {
+            background: #f4cf57;
+            transform: scale(1.05);
+        }
+
+        .shake {
+            animation: shake 0.5s;
+        }
+
+        @keyframes shake {
+            0%, 100% { transform: translate(0, 0); }
+            10%, 30%, 50%, 70%, 90% { transform: translate(-5px, 0); }
+            20%, 40%, 60%, 80% { transform: translate(5px, 0); }
+        }
+
+        #combo {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 60px;
+            font-weight: bold;
+            color: #d4af37;
+            text-shadow: 0 0 20px rgba(212, 175, 55, 0.8);
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.3s;
+        }
+
+        #instructions {
+            position: absolute;
+            bottom: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 14px;
+            color: #666;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <canvas id="gameCanvas" width="800" height="600"></canvas>
+        <div id="ui">
+            <div>
+                <div>Score: <span id="score">0</span></div>
+                <div>High Score: <span id="highScore">0</span></div>
+                <div>Combo: x<span id="comboMultiplier">1</span></div>
+            </div>
+            <div>
+                <div>Ministers Entered: <span id="escaped">0</span>/5</div>
+                <div>Wave: <span id="wave">1</span></div>
+            </div>
+        </div>
+        <div id="combo"></div>
+        <div id="gameOver">
+            <h1>GOVERNMENT STABILIZED</h1>
+            <p>Final Score: <span id="finalScore">0</span></p>
+            <p>High Score: <span id="finalHighScore">0</span></p>
+            <p id="newHighScore" style="display: none; color: #d4af37;">🏆 NEW HIGH SCORE! 🏆</p>
+            <button onclick="restartGame()">LEAK AGAIN</button>
+        </div>
+        <div id="instructions">
+            Click/Touch to fire Leaked Memos 📑 • Create chain reactions for combos! • Watch for the PM Boss every 1000 points!
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // Game state
+        let gameActive = true;
+        let score = 0;
+        let highScore = localStorage.getItem('downingStreetHighScore') || 0;
+        let escaped = 0;
+        let wave = 1;
+        let comboMultiplier = 1;
+        let comboTimer = 0;
+        let lastBossScore = 0;
+        
+        // Game objects
+        let player = { x: canvas.width / 2, y: canvas.height - 50, size: 30 };
+        let ministers = [];
+        let memos = [];
+        let policies = [];
+        let particles = [];
+        let pmBoss = null;
+        
+        // Physics constants
+        const GRAVITY = 0.3;
+        const BOUNCE = 0.6;
+        const FRICTION = 0.98;
+        
+        // Difficulty scaling
+        function getDifficulty() {
+            return 1 + (wave - 1) * 0.15;
+        }
+        
+        // Minister class with physics
+        class Minister {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.vx = 0;
+                this.vy = 0;
+                this.size = 35;
+                this.speed = 0.5 * getDifficulty();
+                this.alive = true;
+                this.falling = false;
+                this.rotation = 0;
+                this.rotationSpeed = 0;
+            }
+            
+            update() {
+                if (this.falling) {
+                    // Physics when falling
+                    this.vy += GRAVITY;
+                    this.x += this.vx;
+                    this.y += this.vy;
+                    this.rotation += this.rotationSpeed;
+                    this.vx *= FRICTION;
+                    
+                    // Bounce off walls
+                    if (this.x < this.size || this.x > canvas.width - this.size) {
+                        this.vx *= -BOUNCE;
+                        this.x = Math.max(this.size, Math.min(canvas.width - this.size, this.x));
+                    }
+                    
+                    // Remove if off screen
+                    if (this.y > canvas.height + 50) {
+                        this.alive = false;
+                    }
+                } else {
+                    // Normal movement toward door
+                    this.y -= this.speed;
+                    this.x += Math.sin(this.y * 0.02) * 0.5;
+                    
+                    // Check if reached door
+                    if (this.y < 50) {
+                        this.alive = false;
+                        escaped++;
+                        if (escaped >= 5) {
+                            endGame();
+                        }
+                    }
+                }
+            }
+            
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.rotation);
+                ctx.font = `${this.size}px Arial`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('💼', 0, 0);
+                ctx.restore();
+            }
+            
+            hit(memo) {
+                if (!this.falling) {
+                    this.falling = true;
+                    this.vx = (memo.vx || 0) * 0.5 + (Math.random() - 0.5) * 3;
+                    this.vy = -8 - Math.random() * 3;
+                    this.rotationSpeed = (Math.random() - 0.5) * 0.3;
+                    
+                    // Add score with combo
+                    const points = 100 * comboMultiplier;
+                    score += points;
+                    comboMultiplier++;
+                    comboTimer = 60; // 1 second at 60fps
+                    
+                    // Show combo
+                    if (comboMultiplier > 2) {
+                        showCombo();
+                        if (comboMultiplier > 5) {
+                            shakeScreen();
+                        }
+                    }
+                    
+                    // Particles
+                    createParticles(this.x, this.y, 10);
+                    
+                    return true;
+                }
+                return false;
+            }
+        }
+        
+        // PM Boss class
+        class PMBoss {
+            constructor() {
+                this.x = canvas.width / 2;
+                this.y = 80;
+                this.size = 50;
+                this.health = 10;
+                this.maxHealth = 10;
+                this.vx = 2 * getDifficulty();
+                this.shootTimer = 0;
+                this.alive = true;
+            }
+            
+            update() {
+                // Move side to side
+                this.x += this.vx;
+                if (this.x < this.size || this.x > canvas.width - this.size) {
+                    this.vx *= -1;
+                }
+                
+                // Shoot policies
+                this.shootTimer--;
+                if (this.shootTimer <= 0) {
+                    this.shootPolicy();
+                    this.shootTimer = 90 / getDifficulty();
+                }
+            }
+            
+            draw() {
+                // Health bar
+                ctx.fillStyle = '#333';
+                ctx.fillRect(this.x - 60, this.y - 40, 120, 8);
+                ctx.fillStyle = '#d4af37';
+                ctx.fillRect(this.x - 60, this.y - 40, 120 * (this.health / this.maxHealth), 8);
+                
+                // PM
+                ctx.font = `${this.size}px Arial`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('👑', this.x, this.y);
+                
+                // Title
+                ctx.font = '12px Courier New';
+                ctx.fillStyle = '#d4af37';
+                ctx.fillText('PRIME MINISTER', this.x, this.y + 35);
+            }
+            
+            shootPolicy() {
+                const angle = Math.atan2(player.y - this.y, player.x - this.x);
+                policies.push({
+                    x: this.x,
+                    y: this.y,
+                    vx: Math.cos(angle) * 3,
+                    vy: Math.sin(angle) * 3,
+                    size: 20
+                });
+            }
+            
+            hit() {
+                this.health--;
+                createParticles(this.x, this.y, 15);
+                if (this.health <= 0) {
+                    this.alive = false;
+                    score += 500 * comboMultiplier;
+                    createParticles(this.x, this.y, 30);
+                    shakeScreen();
+                }
+            }
+        }
+        
+        // Memo projectile
+        class Memo {
+            constructor(x, y, targetX, targetY) {
+                this.x = x;
+                this.y = y;
+                const angle = Math.atan2(targetY - y, targetX - x);
+                const speed = 12;
+                this.vx = Math.cos(angle) * speed;
+                this.vy = Math.sin(angle) * speed;
+                this.size = 20;
+                this.alive = true;
+            }
+            
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                
+                // Remove if off screen
+                if (this.x < 0 || this.x > canvas.width || this.y < 0 || this.y > canvas.height) {
+                    this.alive = false;
+                }
+            }
+            
+            draw() {
+                ctx.font = `${this.size}px Arial`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('📑', this.x, this.y);
+            }
+        }
+        
+        // Particle effects
+        function createParticles(x, y, count) {
+            for (let i = 0; i < count; i++) {
+                particles.push({
+                    x: x,
+                    y: y,
+                    vx: (Math.random() - 0.5) * 6,
+                    vy: (Math.random() - 0.5) * 6,
+                    life: 30,
+                    size: Math.random() * 3 + 1
+                });
+            }
+        }
+        
+        // Collision detection
+        function checkCollision(obj1, obj2) {
+            const dx = obj1.x - obj2.x;
+            const dy = obj1.y - obj2.y;
+            const distance = Math.sqrt(dx * dx + dy * dy);
+            return distance < (obj1.size / 2 + obj2.size / 2);
+        }
+        
+        // Spawn ministers
+        function spawnMinister() {
+            const x = Math.random() * (canvas.width - 100) + 50;
+            ministers.push(new Minister(x, canvas.height + 50));
+        }
+        
+        // Show combo text
+        function showCombo() {
+            const comboEl = document.getElementById('combo');
+            comboEl.textContent = `${comboMultiplier}x COMBO!`;
+            comboEl.style.opacity = '1';
+            setTimeout(() => {
+                comboEl.style.opacity = '0';
+            }, 500);
+        }
+        
+        // Shake screen effect
+        function shakeScreen() {
+            document.getElementById('gameContainer').classList.add('shake');
+            setTimeout(() => {
+                document.getElementById('gameContainer').classList.remove('shake');
+            }, 500);
+        }
+        
+        // Input handling
+        canvas.addEventListener('click', (e) => {
+            if (!gameActive) return;
+            
+            const rect = canvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            
+            memos.push(new Memo(player.x, player.y, x, y));
+        });
+        
+        canvas.addEventListener('touchstart', (e) => {
+            if (!gameActive) return;
+            e.preventDefault();
+            
+            const rect = canvas.getBoundingClientRect();
+            const touch = e.touches[0];
+            const x = touch.clientX - rect.left;
+            const y = touch.clientY - rect.top;
+            
+            memos.push(new Memo(player.x, player.y, x, y));
+        });
+        
+        // Track mouse for player position
+        canvas.addEventListener('mousemove', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            player.x = e.clientX - rect.left;
+        });
+        
+        canvas.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            const touch = e.touches[0];
+            player.x = touch.clientX - rect.left;
+        });
+        
+        // Game loop
+        let spawnTimer = 0;
+        let frameCount = 0;
+        
+        function gameLoop() {
+            if (!gameActive) return;
+            
+            // Clear canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // Draw Number 10 door
+            ctx.font = '60px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText('🏛️', canvas.width / 2, 30);
+            ctx.font = '14px Courier New';
+            ctx.fillStyle = '#d4af37';
+            ctx.fillText('NO. 10 DOWNING STREET', canvas.width / 2, 65);
+            
+            // Spawn ministers
+            spawnTimer--;
+            if (spawnTimer <= 0 && !pmBoss) {
+                spawnMinister();
+                spawnTimer = Math.max(40, 120 - wave * 5);
+            }
+            
+            // Check for PM boss spawn
+            if (score >= lastBossScore + 1000 && !pmBoss) {
+                pmBoss = new PMBoss();
+                ministers = []; // Clear ministers for boss fight
+            }
+            
+            // Update and draw PM boss
+            if (pmBoss) {
+                pmBoss.update();
+                pmBoss.draw();
+                
+                if (!pmBoss.alive) {
+                    pmBoss = null;
+                    lastBossScore = score;
+                    wave++;
+                }
+            }
+            
+            // Update and draw ministers
+            ministers = ministers.filter(m => m.alive);
+            ministers.forEach(minister => {
+                minister.update();
+                minister.draw();
+                
+                // Check collision with falling ministers
+                if (minister.falling) {
+                    ministers.forEach(other => {
+                        if (other !== minister && !other.falling && checkCollision(minister, other)) {
+                            other.hit(minister);
+                        }
+                    });
+                }
+            });
+            
+            // Update and draw memos
+            memos = memos.filter(m => m.alive);
+            memos.forEach(memo => {
+                memo.update();
+                memo.draw();
+                
+                // Check collision with ministers
+                ministers.forEach(minister => {
+                    if (!minister.falling && checkCollision(memo, minister)) {
+                        minister.hit(memo);
+                        memo.alive = false;
+                    }
+                });
+                
+                // Check collision with PM
+                if (pmBoss && checkCollision(memo, pmBoss)) {
+                    pmBoss.hit();
+                    memo.alive = false;
+                }
+                
+                // Check collision with policies
+                policies.forEach(policy => {
+                    if (checkCollision(memo, policy)) {
+                        memo.alive = false;
+                        policy.alive = false;
+                        createParticles(memo.x, memo.y, 5);
+                    }
+                });
+            });
+            
+            // Update and draw policies
+            policies = policies.filter(p => p.alive !== false);
+            policies.forEach(policy => {
+                policy.x += policy.vx;
+                policy.y += policy.vy;
+                
+                if (policy.x < 0 || policy.x > canvas.width || policy.y > canvas.height) {
+                    policy.alive = false;
+                }
+                
+                ctx.font = `${policy.size}px Arial`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('📋', policy.x, policy.y);
+            });
+            
+            // Update particles
+            particles = particles.filter(p => p.life > 0);
+            particles.forEach(p => {
+                p.x += p.vx;
+                p.y += p.vy;
+                p.life--;
+                p.vy += 0.2;
+                
+                ctx.fillStyle = `rgba(212, 175, 55, ${p.life / 30})`;
+                ctx.fillRect(p.x, p.y, p.size, p.size);
+            });
+            
+            // Draw player
+            ctx.font = `${player.size}px Arial`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('🕵️', player.x, player.y);
+            
+            // Update combo timer
+            if (comboTimer > 0) {
+                comboTimer--;
+                if (comboTimer === 0) {
+                    comboMultiplier = 1;
+                }
+            }
+            
+            // Update UI
+            document.getElementById('score').textContent = score;
+            document.getElementById('highScore').textContent = highScore;
+            document.getElementById('comboMultiplier').textContent = comboMultiplier;
+            document.getElementById('escaped').textContent = escaped;
+            document.getElementById('wave').textContent = wave;
+            
+            frameCount++;
+            requestAnimationFrame(gameLoop);
+        }
+        
+        function endGame() {
+            gameActive = false;
+            
+            // Update high score
+            if (score > highScore) {
+                highScore = score;
+                localStorage.setItem('downingStreetHighScore', highScore);
+                document.getElementById('newHighScore').style.display = 'block';
+            }
+            
+            document.getElementById('finalScore').textContent = score;
+            document.getElementById('finalHighScore').textContent = highScore;
+            document.getElementById('gameOver').style.display = 'block';
+        }
+        
+        function restartGame() {
+            gameActive = true;
+            score = 0;
+            escaped = 0;
+            wave = 1;
+            comboMultiplier = 1;
+            comboTimer = 0;
+            lastBossScore = 0;
+            ministers = [];
+            memos = [];
+            policies = [];
+            particles = [];
+            pmBoss = null;
+            
+            document.getElementById('gameOver').style.display = 'none';
+            document.getElementById('newHighScore').style.display = 'none';
+            
+            gameLoop();
+        }
+        
+        // Start game
+        document.getElementById('highScore').textContent = highScore;
+        gameLoop();
+    </script>
+</body>
+</html>
